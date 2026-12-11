@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>선박 제원 관리와 검색</title>
+<style>
+  :root { --bg:#f4f6f8; --card:#fff; --text:#1b1f24; --sub:#5b6b7b; --navy:#0b2545; --blue:#1f6fb2; --line:#d0d7de; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12171d; --card:#1b232c; --text:#e8edf2; --sub:#9aa9b8; --navy:#0b2545; --blue:#4da3e0; --line:#33404d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--navy); color:#fff; padding:20px 24px; }
+  header h1 { margin:0; font-size:24px; }
+  header p { margin:4px 0 0; color:#bfd7ee; font-size:14px; }
+  main { max-width:960px; margin:0 auto; padding:20px; display:grid; gap:20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:20px; }
+  h2 { margin:0 0 14px; font-size:18px; color:var(--blue); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  label { display:flex; flex-direction:column; font-size:13px; color:var(--sub); gap:4px; }
+  input { padding:8px 10px; border:1px solid var(--line); border-radius:6px; font-size:15px; background:var(--bg); color:var(--text); font-family:inherit; }
+  .btns { margin-top:14px; display:flex; gap:8px; flex-wrap:wrap; }
+  button { padding:9px 16px; border:0; border-radius:6px; background:var(--blue); color:#fff; font-size:15px; cursor:pointer; font-family:inherit; }
+  button.sub { background:transparent; color:var(--blue); border:1px solid var(--blue); }
+  table { width:100%; border-collapse:collapse; margin-top:8px; }
+  th, td { padding:9px 12px; text-align:center; border-bottom:1px solid var(--line); }
+  th { background:var(--blue); color:#fff; font-weight:600; }
+  td.num { text-align:right; }
+  .msg { margin:10px 0 0; font-size:14px; min-height:20px; }
+  .ok { color:#1a7f37; } .err { color:#cf222e; }
+  .total { color:var(--sub); font-size:14px; margin-top:8px; }
+  .two { display:grid; grid-template-columns:2fr 1fr; gap:20px; }
+  @media (max-width:700px) { .two { grid-template-columns:1fr; } }
+  .scroll { overflow-x:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>선박 제원 관리와 검색</h1>
+  <p>선박명 · 선종 · 총톤수 · 건조연도 등록, 조건 검색, 선종별 개수</p>
+</header>
+
+<main>
+  <section>
+    <h2>1. 선박 등록</h2>
+    <div class="grid">
+      <label>선박명<input id="r-name" placeholder="예: 한라호"></label>
+      <label>선종<input id="r-kind" placeholder="예: 화물선"></label>
+      <label>총톤수<input id="r-ton" type="number" placeholder="예: 18000"></label>
+      <label>건조연도<input id="r-year" type="number" placeholder="예: 2010"></label>
+    </div>
+    <div class="btns"><button id="btn-reg">등록</button></div>
+    <p class="msg" id="reg-msg"></p>
+  </section>
+
+  <section>
+    <h2>2. 조건 검색 <small style="color:var(--sub);font-weight:normal">(빈칸은 조건 무시)</small></h2>
+    <div class="grid">
+      <label>선박명(포함)<input id="s-name"></label>
+      <label>선종<input id="s-kind"></label>
+      <label>최소 톤수<input id="s-mint" type="number"></label>
+      <label>최대 톤수<input id="s-maxt" type="number"></label>
+      <label>건조연도 이후<input id="s-miny" type="number"></label>
+      <label>건조연도 이전<input id="s-maxy" type="number"></label>
+    </div>
+    <div class="btns">
+      <button id="btn-search">검색</button>
+      <button class="sub" id="btn-all">전체 보기</button>
+      <button class="sub" id="btn-clear">조건 지우기</button>
+    </div>
+  </section>
+
+  <section>
+    <h2 id="res-title">검색 결과</h2>
+    <div class="two">
+      <div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>선박명</th><th>선종</th><th>총톤수</th><th>건조연도</th></tr></thead>
+            <tbody id="res-body"></tbody>
+          </table>
+        </div>
+        <div class="total" id="res-total"></div>
+      </div>
+      <div>
+        <table>
+          <thead><tr><th>선종</th><th>척수</th></tr></thead>
+          <tbody id="cnt-body"></tbody>
+        </table>
+        <div class="btns"><button class="sub" id="btn-cnt-all">전체 선종별 집계</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---- 데이터 (Python 코드의 Ship / ships 와 같은 구조) ----
+const ships = [];
+
+function register(name, kind, tonnage, year) {
+  ships.push({ name, kind, tonnage: Number(tonnage), year: Number(year) });
+}
+
+// 입력된 조건만 AND로 적용 (빈 조건은 무시)
+function search({ name, kind, minT, maxT, minY, maxY }) {
+  const result = [];
+  for (const s of ships) {
+    if (name && !s.name.includes(name)) continue;
+    if (kind && s.kind !== kind) continue;
+    if (minT !== null && s.tonnage < minT) continue;
+    if (maxT !== null && s.tonnage > maxT) continue;
+    if (minY !== null && s.year < minY) continue;
+    if (maxY !== null && s.year > maxY) continue;
+    result.push(s);
+  }
+  return result;
+}
+
+function countByKind(rows) {
+  const counts = {};
+  for (const s of rows) counts[s.kind] = (counts[s.kind] || 0) + 1;
+  return Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0], "ko"));
+}
+
+// ---- 화면 ----
+const $ = (id) => document.getElementById(id);
+const toInt = (id) => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
+
+function showTable(rows, title) {
+  $("res-title").textContent = title;
+  const body = $("res-body");
+  body.innerHTML = "";
+  if (rows.length === 0) {
+    body.innerHTML = '<tr><td colspan="4">검색 결과가 없습니다.</td></tr>';
+  } else {
+    for (const s of rows) {
+      const tr = document.createElement("tr");
+      [s.name, s.kind, s.tonnage.toLocaleString("ko-KR"), s.year].forEach((v, i) => {
+        const td = document.createElement("td");
+        if (i === 2) td.className = "num";
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    }
+  }
+  $("res-total").textContent = "총 " + rows.length + "척";
+  showCounts(rows);
+}
+
+function showCounts(rows) {
+  const body = $("cnt-body");
+  body.innerHTML = "";
+  const list = countByKind(rows);
+  if (list.length === 0) { body.innerHTML = '<tr><td colspan="2">-</td></tr>'; return; }
+  for (const [kind, cnt] of list) {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"); a.textContent = kind;
+    const b = document.createElement("td"); b.textContent = cnt;
+    tr.append(a, b);
+    body.appendChild(tr);
+  }
+}
+
+function msg(text, ok) {
+  const el = $("reg-msg");
+  el.textContent = text;
+  el.className = "msg " + (ok ? "ok" : "err");
+}
+
+$("btn-reg").onclick = () => {
+  const name = $("r-name").value.trim();
+  const kind = $("r-kind").value.trim();
+  const ton = $("r-ton").value.trim();
+  const year = $("r-year").value.trim();
+  if (!name || !kind || ton === "" || year === "") { msg("네 항목을 모두 입력해 주세요.", false); return; }
+  if (isNaN(Number(ton)) || isNaN(Number(year))) { msg("숫자 항목은 숫자로 입력해 주세요.", false); return; }
+  register(name, kind, ton, year);
+  msg("등록되었습니다. (현재 " + ships.length + "척)", true);
+  ["r-name", "r-kind", "r-ton", "r-year"].forEach((id) => ($(id).value = ""));
+  showTable(ships, "전체 선박");
+};
+
+$("btn-search").onclick = () => {
+  const rows = search({
+    name: $("s-name").value.trim(),
+    kind: $("s-kind").value.trim(),
+    minT: toInt("s-mint"), maxT: toInt("s-maxt"),
+    minY: toInt("s-miny"), maxY: toInt("s-maxy"),
+  });
+  showTable(rows, "검색 결과");
+};
+
+$("btn-all").onclick = () => showTable(ships, "전체 선박");
+$("btn-cnt-all").onclick = () => showCounts(ships);
+$("btn-clear").onclick = () => ["s-name", "s-kind", "s-mint", "s-maxt", "s-miny", "s-maxy"].forEach((id) => ($(id).value = ""));
+
+// ---- 시연용 샘플 데이터 ----
+[["한라호", "여객선", 6200, 2015], ["부산호", "화물선", 18000, 2010],
+ ["동해호", "화물선", 9500, 2018], ["청해호", "어선", 150, 2020],
+ ["태평호", "유조선", 32000, 2008], ["남해호", "여객선", 3400, 2021]]
+  .forEach((d) => register(...d));
+showTable(ships, "전체 선박");
+</script>
+</body>
+</html>
