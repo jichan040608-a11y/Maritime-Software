@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>선박 제원 관리와 검색</title>
+<meta name="claude:search" content="선박명, 선종, 총톤수, 건조연도를 등록하고 조건으로 검색하는 선박 제원 관리 도구입니다. 등록·수정·삭제와 여러 조건을 겹친 검색을 할 수 있고, 결과 표와 선종별 척수 막대가 함께 갱신됩니다. 선박 등록부나 선대 명세표처럼 보이는 차분한 바다색 작업 화면입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE 차분하고 정확한 업무 도구, 선적 증서 같은 단정함
+   IDEA 선박 등록부(Register of Ships) 장부: 칸이 나뉜 기입 양식과 명세표
+   PICTURE 작동하는 등록·검색 양식과 결과 명세표 자체
+   COLOUR 흰 바탕, 깊은 바다 청록 #0b4f5c 띠, 신호기 적색 #d7262e 강조 / 밤 #071a1f
+   TYPE IBM Plex Sans KR 700 + 400, 숫자는 tabular-nums
+   LAYOUT 상단 청록 띠에 제목·요약, 아래 두 칸(등록|검색), 그 아래 명세표와 선종별 막대 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#071a1f);--ink:light-dark(#0f1e22,#e6f0f1);--mut:light-dark(#53666b,#93a9ad);--sea:light-dark(#0b4f5c,#0f5f6e);--sea2:light-dark(#e7f1f2,#0d2a31);--line:light-dark(#cfdcde,#1f3d44);--red:#d7262e;--fld:light-dark(#fff,#0a2228)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+h1,h2{margin:0;line-height:1.1;text-wrap:balance}h2{font-size:20px;margin-bottom:14px}
+button,input,select{font:inherit;font-size:16px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--sea);color:#fff;padding-bottom:28px}
+.top h1{font-size:clamp(30px,4.5vw,44px);font-weight:700}
+.top p{margin:8px 0 0;color:#cfe6ea;max-width:60ch}
+.stats{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:20px}
+.stats b{display:block;font-size:28px;line-height:1.1}.stats span{font-size:14px;color:#cfe6ea}
+</style>
+<header class="band top"><div class="wrap">
+  <h1>선박 제원 관리와 검색</h1>
+  <p>선박명 · 선종 · 총톤수 · 건조연도를 등록하고, 조건으로 검색하고, 선종별 척수를 봅니다.</p>
+  <div class="stats" id="stats"></div>
+</div></header>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:20px;margin-top:-4px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{border:1px solid var(--line);border-radius:10px;padding:20px;background:var(--bg)}
+.card h2 .n{color:var(--red);margin-right:6px}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fields.s3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:520px){.fields,.fields.s3{grid-template-columns:minmax(0,1fr)}}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mut);font-weight:500}
+input,select{height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--fld);color:var(--ink);width:100%}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;align-items:center}
+.btn{min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--sea);background:var(--sea);color:#fff;font-weight:700;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line);font-weight:500}
+.msg{font-size:14px;min-height:1.4em;margin:10px 0 0}.msg.err{color:var(--red)}.msg.ok{color:light-dark(#0b6b3a,#5fd39a)}
+.hint{font-size:13px;color:var(--mut);font-weight:400}
+</style>
+<main class="band"><div class="wrap">
+<div class="grid">
+  <form class="card" id="addF" novalidate>
+    <h2><span class="n">1</span><span id="addTitle">선박 등록</span></h2>
+    <div class="fields">
+      <label>선박명<input id="aName" autocomplete="off" placeholder="예: 서해호" required></label>
+      <label>선종<input id="aType" list="typeList" autocomplete="off" placeholder="예: 화물선" required></label>
+      <label>총톤수 (GT)<input id="aTon" type="number" inputmode="decimal" min="0" step="any" placeholder="예: 12000" required></label>
+      <label>건조연도<input id="aYear" type="number" inputmode="numeric" min="1800" max="2100" placeholder="예: 2019" required></label>
+    </div>
+    <datalist id="typeList"></datalist>
+    <div class="row">
+      <button class="btn" id="addBtn" type="submit">등록</button>
+      <button class="btn ghost" id="cancelBtn" type="button" hidden>수정 취소</button>
+    </div>
+    <p class="msg" id="addMsg" role="status"></p>
+  </form>
+
+  <form class="card" id="srchF" novalidate>
+    <h2><span class="n">2</span>조건 검색 <span class="hint">(빈칸은 조건 무시)</span></h2>
+    <div class="fields s3">
+      <label>선박명(포함)<input id="sName" autocomplete="off"></label>
+      <label>선종<select id="sType"><option value="">전체</option></select></label>
+      <span></span>
+      <label>최소 톤수<input id="sMin" type="number" inputmode="decimal" min="0" step="any"></label>
+      <label>최대 톤수<input id="sMax" type="number" inputmode="decimal" min="0" step="any"></label>
+      <span></span>
+      <label>건조연도 이후<input id="sFrom" type="number" inputmode="numeric"></label>
+      <label>건조연도 이전<input id="sTo" type="number" inputmode="numeric"></label>
+    </div>
+    <div class="row">
+      <button class="btn" type="submit">검색</button>
+      <button class="btn ghost" id="resetBtn" type="button">조건 초기화</button>
+      <span class="hint">입력하는 즉시 결과가 바뀝니다. 연도·톤수 경계값은 포함됩니다.</span>
+    </div>
+    <p class="msg" id="srchMsg" role="status"></p>
+  </form>
+</div>
+</div></main>
+
+<style>
+.res{display:grid;grid-template-columns:minmax(0,8fr) minmax(0,4fr);gap:20px;padding-top:0}
+@media(max-width:860px){.res{grid-template-columns:minmax(0,1fr)}}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:14px;color:var(--mut);font-weight:500;background:var(--sea2)}
+th button{all:unset;cursor:pointer;display:inline-flex;gap:4px;align-items:center}
+th button:focus-visible{outline:3px solid var(--red)}
+td.num,th.num{text-align:right}
+td.act{text-align:right}
+.mini{min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);cursor:pointer;font-size:14px}
+.mini.del:hover{border-color:var(--red);color:var(--red)}
+tr.editing td{background:light-dark(#fff4f4,#2a1214)}
+.foot{margin-top:10px;font-weight:700}
+.empty{padding:28px 12px;color:var(--mut);text-align:center}
+.bars{display:flex;flex-direction:column;gap:10px}
+.bar{display:grid;grid-template-columns:5.5em minmax(0,1fr) 3em;gap:10px;align-items:center;font-size:15px}
+.track{height:22px;background:var(--sea2);border-radius:4px;overflow:hidden}
+.fill{height:100%;background:var(--sea);transition:width .3s}
+.bar .c{text-align:right;font-weight:700}
+.sub{font-size:13px;color:var(--mut);margin:-8px 0 14px}
+</style>
+<section class="band res"><div class="wrap" style="display:contents">
+  <div class="card">
+    <h2 id="listTitle">전체 선박</h2>
+    <div class="scroll"><table>
+      <thead><tr>
+        <th><button data-k="name">선박명<span></span></button></th>
+        <th><button data-k="type">선종<span></span></button></th>
+        <th class="num"><button data-k="ton">총톤수<span></span></button></th>
+        <th class="num"><button data-k="year">건조연도<span></span></button></th>
+        <th class="act"><span class="hint">관리</span></th>
+      </tr></thead>
+      <tbody id="tb"></tbody>
+    </table></div>
+    <p class="foot" id="count"></p>
+  </div>
+  <div class="card">
+    <h2>선종별 척수</h2>
+    <p class="sub" id="barSub"></p>
+    <div class="scroll"><table>
+      <thead><tr><th>선종</th><th class="num">척수</th></tr></thead>
+      <tbody id="tt"></tbody>
+    </table></div>
+    <div class="bars" id="bars" style="margin-top:18px" aria-hidden="true"></div>
+    <div class="row"><button class="btn ghost" id="resetData" type="button">처음 예시 데이터로 되돌리기</button></div>
+    <p class="msg" id="dataMsg" role="status"></p>
+  </div>
+</div></section>
+
+<script>
+{
+const KEY='ship-registry-v1';
+const SEED=[
+  {name:'한라호',type:'여객선',ton:6200,year:2015},
+  {name:'부산호',type:'화물선',ton:18000,year:2010},
+  {name:'동해호',type:'화물선',ton:9500,year:2018},
+  {name:'청해호',type:'어선',ton:150,year:2020},
+  {name:'태평호',type:'유조선',ton:32000,year:2008},
+  {name:'남해호',type:'여객선',ton:3400,year:2021}
+];
+let uid=1;
+const withId=a=>a.map(s=>({...s,id:uid++}));
+let ships;
+try{const raw=localStorage.getItem(KEY);ships=raw?withId(JSON.parse(raw)):withId(SEED)}catch(e){ships=withId(SEED)}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(ships.map(({id,...r})=>r)))}catch(e){}};
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Number(n).toLocaleString('ko-KR',{maximumFractionDigits:2});
+const ko=(a,b)=>String(a).localeCompare(String(b),'ko');
+let sort={k:null,dir:1},editId=null;
+
+function crit(){
+  const v=id=>$(id).value.trim();
+  const n=id=>{const x=v(id);return x===''?null:Number(x)};
+  return {name:v('sName'),type:$('sType').value,min:n('sMin'),max:n('sMax'),from:n('sFrom'),to:n('sTo')};
+}
+function active(c){return c.name||c.type||[c.min,c.max,c.from,c.to].some(x=>x!==null)}
+function filter(c){
+  return ships.filter(s=>
+    (!c.name||s.name.toLowerCase().includes(c.name.toLowerCase()))&&
+    (!c.type||s.type===c.type)&&
+    (c.min===null||s.ton>=c.min)&&(c.max===null||s.ton<=c.max)&&
+    (c.from===null||s.year>=c.from)&&(c.to===null||s.year<=c.to));
+}
+function types(){return [...new Set(ships.map(s=>s.type))].sort(ko)}
+
+function render(){
+  const c=crit(),on=active(c);
+  let warn='';
+  if(c.min!==null&&c.max!==null&&c.min>c.max)warn='최소 톤수가 최대 톤수보다 큽니다.';
+  else if(c.from!==null&&c.to!==null&&c.from>c.to)warn='"이후" 연도가 "이전" 연도보다 큽니다.';
+  $('srchMsg').textContent=warn;$('srchMsg').className='msg err';
+  let list=filter(c);
+  if(sort.k){const k=sort.k;list=[...list].sort((a,b)=>(typeof a[k]==='number'?a[k]-b[k]:ko(a[k],b[k]))*sort.dir)}
+  $('listTitle').textContent=on?'검색 결과':'전체 선박';
+  $('tb').innerHTML=list.length?list.map(s=>`<tr class="${s.id===editId?'editing':''}">
+    <td>${esc(s.name)}</td><td>${esc(s.type)}</td><td class="num">${fmt(s.ton)}</td><td class="num">${esc(s.year)}</td>
+    <td class="act"><button class="mini" data-ed="${s.id}" type="button">수정</button> <button class="mini del" data-del="${s.id}" type="button">삭제</button></td></tr>`).join('')
+    :`<tr><td colspan="5" class="empty">${ships.length?'조건에 맞는 선박이 없습니다.':'등록된 선박이 없습니다. 위에서 등록해 보세요.'}</td></tr>`;
+  $('count').textContent=on?`검색 결과 ${list.length}척 / 전체 ${ships.length}척`:`총 ${ships.length}척`;
+  document.querySelectorAll('th button').forEach(b=>{b.querySelector('span').textContent=b.dataset.k===sort.k?(sort.dir>0?'▲':'▼'):''});
+
+  const cnt={};list.forEach(s=>cnt[s.type]=(cnt[s.type]||0)+1);
+  const rows=Object.entries(cnt).sort((a,b)=>ko(a[0],b[0]));
+  const mx=Math.max(1,...rows.map(r=>r[1]));
+  $('barSub').textContent=on?'현재 검색 결과 기준':'전체 선박 기준';
+  $('tt').innerHTML=rows.length?rows.map(([t,n])=>`<tr><td>${esc(t)}</td><td class="num">${n}</td></tr>`).join(''):`<tr><td colspan="2" class="empty">없음</td></tr>`;
+  $('bars').innerHTML=rows.map(([t,n])=>`<div class="bar"><span>${esc(t)}</span><div class="track"><div class="fill" style="width:${n/mx*100}%"></div></div><span class="c">${n}</span></div>`).join('');
+
+  const total=ships.reduce((a,s)=>a+s.ton,0);
+  $('stats').innerHTML=`<div><b>${ships.length}척</b><span>등록 선박</span></div><div><b>${types().length}종</b><span>선종</span></div><div><b>${fmt(total)}</b><span>총톤수 합계 (GT)</span></div>`;
+
+  const cur=$('sType').value;
+  $('sType').innerHTML='<option value="">전체</option>'+types().map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  $('sType').value=types().includes(cur)?cur:'';
+  $('typeList').innerHTML=[...new Set([...types(),'여객선','화물선','유조선','어선','컨테이너선','벌크선','예인선'])].map(t=>`<option value="${esc(t)}">`).join('');
+}
+
+function msg(id,t,ok){$(id).textContent=t;$(id).className='msg '+(ok?'ok':'err')}
+function setEdit(s){
+  editId=s?s.id:null;
+  $('aName').value=s?s.name:'';$('aType').value=s?s.type:'';$('aTon').value=s?s.ton:'';$('aYear').value=s?s.year:'';
+  $('addTitle').textContent=s?`선박 수정 — ${s.name}`:'선박 등록';
+  $('addBtn').textContent=s?'수정 저장':'등록';$('cancelBtn').hidden=!s;
+}
+
+$('addF').addEventListener('submit',e=>{
+  e.preventDefault();
+  const name=$('aName').value.trim(),type=$('aType').value.trim(),tonS=$('aTon').value.trim(),yearS=$('aYear').value.trim();
+  const ton=Number(tonS),year=Number(yearS),thisYear=new Date().getFullYear();
+  if(!name)return msg('addMsg','선박명을 입력하세요.'),$('aName').focus();
+  if(!type)return msg('addMsg','선종을 입력하세요.'),$('aType').focus();
+  if(tonS===''||!isFinite(ton)||ton<=0)return msg('addMsg','총톤수는 0보다 큰 숫자로 입력하세요.'),$('aTon').focus();
+  if(yearS===''||!Number.isInteger(year)||year<1800||year>thisYear+5)return msg('addMsg',`건조연도는 1800~${thisYear+5} 사이의 정수로 입력하세요.`),$('aYear').focus();
+  if(ships.some(s=>s.name===name&&s.id!==editId))return msg('addMsg',`"${name}"은(는) 이미 등록된 선박명입니다.`),$('aName').focus();
+  if(editId!==null){
+    Object.assign(ships.find(s=>s.id===editId),{name,type,ton,year});
+    msg('addMsg',`${name} 정보를 수정했습니다.`,1);
+  }else{
+    ships.push({id:uid++,name,type,ton,year});
+    msg('addMsg',`${name}을(를) 등록했습니다.`,1);
+  }
+  setEdit(null);save();render();$('aName').focus();
+});
+$('cancelBtn').addEventListener('click',()=>{setEdit(null);msg('addMsg','');render()});
+
+$('srchF').addEventListener('submit',e=>{e.preventDefault();render()});
+$('srchF').addEventListener('input',render);
+$('resetBtn').addEventListener('click',()=>{$('srchF').reset();render()});
+
+document.querySelector('thead').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-k]');if(!b)return;
+  sort.k===b.dataset.k?sort.dir*=-1:(sort={k:b.dataset.k,dir:1});render();
+});
+$('tb').addEventListener('click',e=>{
+  const ed=e.target.closest('[data-ed]'),del=e.target.closest('[data-del]');
+  if(ed){setEdit(ships.find(s=>s.id===+ed.dataset.ed));msg('addMsg','');render();$('aName').focus();window.scrollTo({top:$('addF').offsetTop-20,behavior:'smooth'})}
+  if(del){
+    const id=+del.dataset.del;
+    if(del.dataset.armed){
+      const s=ships.find(x=>x.id===id);ships=ships.filter(x=>x.id!==id);
+      if(editId===id)setEdit(null);
+      save();render();msg('dataMsg',`${s.name}을(를) 삭제했습니다.`,1);
+    }else{del.dataset.armed=1;del.textContent='확인';setTimeout(()=>{if(del.isConnected){delete del.dataset.armed;del.textContent='삭제'}},3000)}
+  }
+});
+$('resetData').addEventListener('click',e=>{
+  const b=e.currentTarget;
+  if(!b.dataset.armed){b.dataset.armed=1;b.textContent='한 번 더 누르면 되돌립니다';setTimeout(()=>{delete b.dataset.armed;b.textContent='처음 예시 데이터로 되돌리기'},3000);return}
+  delete b.dataset.armed;b.textContent='처음 예시 데이터로 되돌리기';
+  ships=withId(SEED);setEdit(null);save();render();msg('dataMsg','처음 6척으로 되돌렸습니다.',1);
+});
+
+render();
+}
+</script>
+</body>
+</html>
